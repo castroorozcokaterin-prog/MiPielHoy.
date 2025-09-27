@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>MiPielHoy - Análisis de Piel</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; background: #f8f9fa; padding: 20px; }
+    h1 { color: #2c3e50; margin-bottom: 5px; }
+    video { margin-top: 10px; border: 2px solid #ccc; border-radius: 10px; }
+    #report { margin-top: 18px; padding: 15px; background: white; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.08); display: inline-block; text-align: left; max-width: 480px; }
+    button { margin-top: 12px; padding: 10px 16px; border-radius: 8px; border: none; background: #2c7be5; color: white; cursor: pointer; font-size: 15px; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .edad { font-size: 18px; font-weight: bold; color: #e67e22; }
+    #status { margin-top:10px; color:#555; font-size:14px; }
+  </style>
+</head>
+<body>
+  <h1>📸 MiPielHoy</h1>
+  <p>Permite acceso a la cámara para analizar la “edad de piel”. (Se toma el promedio de varias lecturas para mayor estabilidad.)</p>
+
+  <video id="video" width="360" height="270" autoplay muted></video>
+  <br/>
+  <button id="analyzeBtn">Analizar mi piel</button>
+  <div id="status">Cargando modelos...</div>
+
+  <div id="report"></div>
+
+  <script>
+    const video = document.getElementById('video');
+    const btn = document.getElementById('analyzeBtn');
+    const status = document.getElementById('status');
+    const report = document.getElementById('report');
+
+    // 1) Iniciar cámara
+    async function startVideo() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        video.srcObject = stream;
+      } catch (err) {
+        alert("Error con la cámara: " + err);
+      }
+    }
+
+    // 2) Cargar modelos (asegúrate de tener la carpeta /models con los archivos)
+    Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri('/models'),
+      faceapi.nets.ageGenderNet.loadFromUri('/models')
+    ]).then(() => {
+      status.innerText = 'Modelos cargados. Abre la cámara y permite acceso cuando el navegador lo solicite.';
+      startVideo();
+    }).catch(err => {
+      status.innerText = 'Error cargando modelos. Revisa la carpeta /models y los nombres de archivos.';
+      console.error("Error cargando modelos:", err);
+    });
+
+    // 3) Función para promediar varias lecturas y devolver edad estable
+    async function analizarPiel() {
+      btn.disabled = true;
+      report.innerHTML = '<p>Analizando — por favor mantén la cámara fija y buena iluminación...</p>';
+      status.innerText = 'Analizando (esto toma ~2 segundos)...';
+
+      const muestras = 12;
+      const intervaloMs = 180;
+      const edades = [];
+      const generos = [];
+
+      for (let i = 0; i < muestras; i++) {
+        const det = await faceapi
+          .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+          .withAgeAndGender();
+
+        if (det) {
+          edades.push(det.age);
+          generos.push(det.gender); // "male" o "female"
+        }
+        // Espera un poco entre muestras
+        await new Promise(r => setTimeout(r, intervaloMs));
+      }
+
+      btn.disabled = false;
+      status.innerText = 'Listo';
+
+      if (edades.length === 0) {
+        report.innerHTML = '<p>No se detectó tu rostro. Asegúrate de buena luz y que la cámara esté enfocando tu cara.</p>';
+        return;
+      }
+
+      // Edad promedio
+      const suma = edades.reduce((a,b) => a + b, 0);
+      const edadPromedio = Math.round(suma / edades.length);
+
+      // Género por mayoría
+      const cuenta = generos.reduce((acc,g) => { acc[g] = (acc[g]||0)+1; return acc; }, {});
+      const genero = (cuenta['male'] >= (cuenta['female']||0)) ? 'Hombre' : 'Mujer';
+
+      // Pequeña desviación para info
+      const mean = suma / edades.length;
+      const varianza = edades.reduce((a,b) => a + Math.pow(b-mean,2), 0) / edades.length;
+      const desv = Math.sqrt(varianza);
+
+      // Recomendaciones simples
+      let recomendaciones = "";
+      if (edadPromedio < 25) recomendaciones = "Tu piel parece joven. Mantén hidratación y protector solar diario.";
+      else if (edadPromedio < 35) recomendaciones = "Empieza a prevenir arrugas con antioxidantes y vitamina C.";
+      else if (edadPromedio < 50) recomendaciones = "Protege contra manchas y arrugas. Considera retinol y SPF50+.";
+      else recomendaciones = "Piel madura: refuerza con ácido hialurónico, retinol y buena nutrición.";
+
+      report.innerHTML = `
+        <h3>🔎 Resultado del análisis</h3>
+        <p class="edad">✨ Tu piel tiene aproximadamente <b>${edadPromedio} años</b>.</p>
+        <p><b>Género detectado:</b> ${genero}</p>
+        <p><small>Precisión estimada: desviación ≈ ${desv.toFixed(1)} años (basado en ${edades.length} lecturas).</small></p>
+        <hr>
+        <h4>🧴 Recomendaciones</h4>
+        <p>${recomendaciones}</p>
+      `;
+    }
+
+    btn.addEventListener('click', analizarPiel);
+  </script>
+</body>
+</html>
